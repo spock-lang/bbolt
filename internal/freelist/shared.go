@@ -87,27 +87,25 @@ func (t *shared) Free(txid common.Txid, p *common.Page) {
 }
 
 func (t *shared) Rollback(txid common.Txid) {
-	// Remove page ids from cache.
-	txp := t.pending[txid]
-	if txp == nil {
-		return
-	}
-	for i, pgid := range txp.ids {
-		delete(t.cache, pgid)
-		tx := txp.alloctx[i]
-		if tx == 0 {
-			continue
+	// Remove page ids from cache if this transaction had pending freed pages.
+	if txp := t.pending[txid]; txp != nil {
+		for i, pgid := range txp.ids {
+			delete(t.cache, pgid)
+			tx := txp.alloctx[i]
+			if tx == 0 {
+				continue
+			}
+			if tx != txid {
+				// Pending free aborted; restore page back to alloc list.
+				t.allocs[pgid] = tx
+			} else {
+				// A writing TXN should never free a page which was allocated by itself.
+				panic(fmt.Sprintf("rollback: freed page (%d) was allocated by the same transaction (%d)", pgid, txid))
+			}
 		}
-		if tx != txid {
-			// Pending free aborted; restore page back to alloc list.
-			t.allocs[pgid] = tx
-		} else {
-			// A writing TXN should never free a page which was allocated by itself.
-			panic(fmt.Sprintf("rollback: freed page (%d) was allocated by the same transaction (%d)", pgid, txid))
-		}
+		// Remove pages from pending list.
+		delete(t.pending, txid)
 	}
-	// Remove pages from pending list and mark as free if allocated by txid.
-	delete(t.pending, txid)
 
 	// Remove pgids which are allocated by this txid
 	for pgid, tid := range t.allocs {
